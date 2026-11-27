@@ -4,7 +4,9 @@ import { history, upsert } from './db.js';
 import { startProtocol } from './protocol.js';
 import { download, probe, type DownloadTask } from './ytdlp.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { downloadsDir } from './ytdlp.js';
 
 const logDir = join(process.env.HOME || '/tmp', 'Library', 'Logs', 'Universal Video Downloader');
 mkdirSync(logDir, { recursive: true });
@@ -21,7 +23,7 @@ const active = new Map<string, DownloadTask>();
 function assertRequest(value: unknown): asserts value is HostRequest {
   if (!value || typeof value !== 'object' || !('type' in value)) throw new Error('Malformed native request');
   const request = value as Record<string, unknown>;
-  if (!['probe', 'download', 'cancel', 'pause', 'resume', 'history'].includes(String(request.type))) throw new Error('Unknown native request');
+  if (!['probe', 'download', 'cancel', 'pause', 'resume', 'history', 'open-folder'].includes(String(request.type))) throw new Error('Unknown native request');
   if (request.type === 'probe' && !isHttpUrl(request.url)) throw new Error('Probe URL must be HTTP(S)');
   if (['cancel', 'pause', 'resume'].includes(String(request.type)) && !isValidId(request.id)) throw new Error('Invalid download ID');
   if (request.type === 'download') { if (!isValidId(request.id)) throw new Error('Invalid download ID'); if (!request.options || typeof request.options !== 'object') throw new Error('Missing download options'); }
@@ -32,6 +34,11 @@ startProtocol(async (message, emit) => {
   log(`Request received: ${JSON.stringify(message)}`);
   assertRequest(message);
   if (message.type === 'history') return history();
+  if (message.type === 'open-folder') {
+    const child = spawn('/usr/bin/open', [downloadsDir], { stdio: 'ignore', detached: true });
+    child.unref();
+    return { ok: true, path: downloadsDir };
+  }
   if (message.type === 'probe') return probe(message.url);
   if (message.type === 'cancel' || message.type === 'pause' || message.type === 'resume') { const task = active.get(message.id); if (!task) return { ok: false, reason: 'Download is not active' }; if (message.type === 'cancel') task.cancel(); if (message.type === 'pause') task.pause(); if (message.type === 'resume') task.resume(); return { ok: true }; }
   const record = base(message); upsert(record); const task = download(record.id, message.options, (progress) => { Object.assign(record, progress); upsert(record); emit({ type: 'progress', record }); }); active.set(record.id, task); record.status = 'downloading'; upsert(record);

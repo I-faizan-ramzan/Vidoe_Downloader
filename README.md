@@ -30,7 +30,7 @@ UVD_EXTENSION_ID=your_32_character_extension_id bun run host:install
 
 The installer refuses missing/invalid IDs, resolves Apple Silicon (`/opt/homebrew`) and Intel (`/usr/local`) Homebrew paths, builds an executable launcher with absolute paths, and writes the Chrome manifest to `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`. Remove it with `bun run host:uninstall`.
 
-The host writes final files to `~/Downloads` and stores history in `~/Library/Application Support/Universal Video Downloader/history.db`. SQLite uses WAL mode, a busy timeout, nullable-safe updates, and marks interrupted downloads as errors when the host restarts.
+The host writes final files to `~/Downloads` and stores history in `~/Library/Application Support/Universal Video Downloader/history.db`. The popup shows this destination and its **Open folder** action opens the same folder in Finder. The destination is intentionally fixed to the macOS Downloads folder so native requests cannot write to arbitrary paths. SQLite uses WAL mode, a busy timeout, nullable-safe updates, and marks interrupted downloads as errors when the host restarts.
 
 ## Supported behavior
 

@@ -7,7 +7,7 @@ import { FORMATS, QUALITY_VALUES, isHttpUrl } from './shared.js';
 
 const binary = process.env.YTDLP_PATH || 'yt-dlp';
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
-const downloadsDir = join(homedir(), 'Downloads');
+export const downloadsDir = join(homedir(), 'Downloads');
 const idPart = /^[a-zA-Z0-9_-]{8,80}$/;
 const formatIdPart = /^[a-zA-Z0-9._+-]{1,120}$/;
 export type Progress = { progress: number; speed: string; eta: string; phase: 'downloading' | 'processing' };

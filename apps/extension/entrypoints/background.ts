@@ -29,6 +29,7 @@ export default defineBackground(() => {
     if (message.type === 'set-concurrency' && message.concurrency) { concurrency = Math.max(1, Math.min(4, Number(message.concurrency) || 2)); void chrome.storage.local.set({ concurrency }); void runNext(); sendResponse({ concurrency }); return; }
     if (message.type === 'probe' && message.url) { nativeRequest({ type: 'probe', url: message.url }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'history') { nativeRequest({ type: 'history' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
+    if (message.type === 'open-folder') { nativeRequest({ type: 'open-folder' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'enqueue' && message.url && message.format && message.quality) { enqueue(message.url, message.format, message.quality, message.formatId).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (['cancel', 'pause', 'resume'].includes(message.type || '') && message.id) { nativeRequest({ type: message.type, id: message.id }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     return undefined;

@@ -10,3 +10,4 @@ export const setConcurrency = (concurrency: number) => chrome.runtime.sendMessag
 export const cancelDownload = (id: string) => chrome.runtime.sendMessage({ type: 'cancel', id });
 export const pauseDownload = (id: string) => chrome.runtime.sendMessage({ type: 'pause', id });
 export const resumeDownload = (id: string) => chrome.runtime.sendMessage({ type: 'resume', id });
+export const openDownloadsFolder = () => chrome.runtime.sendMessage({ type: 'open-folder' }).then((value) => unwrap<{ ok: true; path: string }>(value));
