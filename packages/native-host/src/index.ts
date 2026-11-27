@@ -3,6 +3,19 @@ import { isHttpUrl, isValidId } from './shared.js';
 import { history, upsert } from './db.js';
 import { startProtocol } from './protocol.js';
 import { download, probe, type DownloadTask } from './ytdlp.js';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const logDir = join(process.env.HOME || '/tmp', 'Library', 'Logs', 'Universal Video Downloader');
+mkdirSync(logDir, { recursive: true });
+const logFile = join(logDir, 'native-host.log');
+function log(message: string, error?: unknown) {
+  const detail = error instanceof Error ? `${error.message}\n${error.stack || ''}` : error ? String(error) : '';
+  appendFileSync(logFile, `[${new Date().toISOString()}] ${message}${detail ? ` ${detail}` : ''}\n`);
+}
+process.on('uncaughtException', (error) => { log('Uncaught exception', error); process.exit(1); });
+process.on('unhandledRejection', (error) => { log('Unhandled rejection', error); process.exit(1); });
+log('Native host started');
 
 const active = new Map<string, DownloadTask>();
 function assertRequest(value: unknown): asserts value is HostRequest {
@@ -16,12 +29,13 @@ function assertRequest(value: unknown): asserts value is HostRequest {
 function base(request: Extract<HostRequest, { type: 'download' }>): DownloadRecord { return { id: request.id, url: request.options.url, title: 'Preparing download', format: request.options.format, quality: request.options.quality, status: 'queued', progress: 0, speed: '', eta: '', createdAt: new Date().toISOString() }; }
 
 startProtocol(async (message, emit) => {
+  log(`Request received: ${JSON.stringify(message)}`);
   assertRequest(message);
   if (message.type === 'history') return history();
   if (message.type === 'probe') return probe(message.url);
   if (message.type === 'cancel' || message.type === 'pause' || message.type === 'resume') { const task = active.get(message.id); if (!task) return { ok: false, reason: 'Download is not active' }; if (message.type === 'cancel') task.cancel(); if (message.type === 'pause') task.pause(); if (message.type === 'resume') task.resume(); return { ok: true }; }
   const record = base(message); upsert(record); const task = download(record.id, message.options, (progress) => { Object.assign(record, progress); upsert(record); emit({ type: 'progress', record }); }); active.set(record.id, task); record.status = 'downloading'; upsert(record);
-  try { const result = await task.promise; record.status = 'complete'; record.progress = 100; record.title = result.title; record.filePath = result.filePath; upsert(record); return { type: 'result', record }; }
-  catch (error) { const text = error instanceof Error ? error.message : String(error); record.status = text === 'Download cancelled' ? 'cancelled' : 'error'; record.error = text; upsert(record); throw error; }
+  try { const result = await task.promise; record.status = 'complete'; record.progress = 100; record.title = result.title; record.filePath = result.filePath; upsert(record); log(`Download complete: ${record.id}`); return { type: 'result', record }; }
+  catch (error) { const text = error instanceof Error ? error.message : String(error); record.status = text === 'Download cancelled' ? 'cancelled' : 'error'; record.error = text; upsert(record); log(`Download failed: ${record.id}`, error); throw error; }
   finally { active.delete(record.id); }
 });
