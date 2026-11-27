@@ -37,7 +37,7 @@ export function download(id: string, options: DownloadOptions, onProgress: (valu
   let child: ChildProcess | undefined; let settled = false; let buffer = ''; let title = 'Downloaded video'; let finalPath = ''; let fail: (error: Error) => void = () => undefined;
   const promise = new Promise<{ filePath: string; title: string }>((resolvePromise, reject) => {
     const selector = options.formatId ? options.formatId : options.format === 'audio' ? 'bestaudio/best' : options.quality === 'best' ? 'bestvideo*+bestaudio/best' : `bestvideo[height<=${options.quality}]+bestaudio/best`;
-    const args = ['--no-playlist', '--newline', '--progress', '--progress-delta', '1', '--continue', '--restrict-filenames', '--paths', `home=${downloadsDir}`, '--output', '%(title)s [%(id)s].%(ext)s', '--print', 'after_move:filepath', '--print', 'title', '-f', selector];
+    const args = ['--no-playlist', '--newline', '--progress', '--progress-delta', '1', '--continue', '--restrict-filenames', '--paths', downloadsDir, '--output', '%(title)s [%(id)s].%(ext)s', '--print', 'after_move:filepath', '--print', 'title', '-f', selector];
     if (existsSync(ffmpeg)) args.push('--ffmpeg-location', ffmpeg);
     if (options.format === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0'); else args.push('--merge-output-format', options.format);
     args.push(options.url);
