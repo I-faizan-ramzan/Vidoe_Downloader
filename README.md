@@ -38,6 +38,8 @@ The content script scans page `<video>` elements and reports candidates to the b
 
 The host accepts direct media URLs, HLS, DASH, and supported websites through `yt-dlp`. Explicit format IDs are kept separate from resolution selectors. Available formats and qualities are discovered at probe time; audio/video streams are merged with FFmpeg, while audio-only output uses explicit MP3 extraction. The final post-processed path and title are persisted in SQLite.
 
+The native downloader uses macOS networking. A VPN configured as a macOS/system VPN is available to it; a VPN or proxy that runs only as a Chrome extension is not. If a VPN blocks DNS, the extension now reports a DNS-specific error instead of only showing a generic yt-dlp exit code.
+
 Cancellation terminates the active yt-dlp process; pause/resume uses process signals and yt-dlp's `--continue` support when the source supports resuming. DRM, encrypted streams, paywalls, login bypass, and protected access controls are not bypassed. Site-specific extraction may change as third-party websites change and should be verified per site.
 
 ## Security notes

@@ -12,6 +12,14 @@ const idPart = /^[a-zA-Z0-9_-]{8,80}$/;
 const formatIdPart = /^[a-zA-Z0-9._+-]{1,120}$/;
 export type Progress = { progress: number; speed: string; eta: string; phase: 'downloading' | 'processing' };
 export type DownloadTask = { promise: Promise<{ filePath: string; title: string }>; cancel: () => void; pause: () => void; resume: () => void };
+function readableYtdlpError(text: string, code: number | null, signal: NodeJS.Signals | null) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const useful = lines.filter((line) => /^(ERROR:|WARNING:)|unable to|failed to|could not|DNS|proxy|timed out|forbidden|geo/i.test(line));
+  const detail = (useful.length ? useful : lines).slice(-3).join(' ');
+  if (/DNS server refused|Could not resolve host|Name or service not known/i.test(detail)) return 'Network DNS lookup failed. Check that the VPN is connected at the macOS/system level; browser-only VPN extensions are not available to the native downloader.';
+  if (/proxy|timed out|connection refused/i.test(detail)) return `Network connection failed: ${detail}`;
+  return detail || (signal ? `yt-dlp terminated by ${signal}` : `yt-dlp exited with ${code}`);
+}
 
 function assertOptions(id: string, options: DownloadOptions) {
   if (!idPart.test(id)) throw new Error('Invalid download ID');
@@ -34,7 +42,7 @@ function parseProgress(buffer: string, onProgress: (value: Progress) => void) {
 }
 export function download(id: string, options: DownloadOptions, onProgress: (value: Progress) => void): DownloadTask {
   assertOptions(id, options);
-  let child: ChildProcess | undefined; let settled = false; let buffer = ''; let title = 'Downloaded video'; let finalPath = ''; let fail: (error: Error) => void = () => undefined;
+  let child: ChildProcess | undefined; let settled = false; let buffer = ''; let stderrText = ''; let title = 'Downloaded video'; let finalPath = ''; let fail: (error: Error) => void = () => undefined;
   const promise = new Promise<{ filePath: string; title: string }>((resolvePromise, reject) => {
     const selector = options.formatId ? options.formatId : options.format === 'audio' ? 'bestaudio/best' : options.quality === 'best' ? 'bestvideo*+bestaudio/best' : `bestvideo[height<=${options.quality}]+bestaudio/best`;
     const outputDir = resolve(options.outputDir || downloadsDir);
@@ -44,7 +52,7 @@ export function download(id: string, options: DownloadOptions, onProgress: (valu
     args.push(options.url);
     child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     const consume = (chunk: Buffer) => { buffer += chunk.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop() || ''; for (const line of lines) { if (/^\[download\]/i.test(line)) parseProgress(line, onProgress); const pathLine = line.match(/^\/.*\.(?:mp4|webm|mkv|mp3|m4a|opus)$/i); if (pathLine) finalPath = pathLine[0].trim(); if (line.trim() && !/^\[/.test(line) && !line.includes('%') && !finalPath) title = line.trim(); } };
-    child.stdout!.on('data', consume); child.stderr!.on('data', consume); child.on('error', rejectPromise); child.on('close', (code, signal) => { if (settled) return; if (code === 0) { settled = true; resolvePromise({ filePath: finalPath || outputDir, title }); } else rejectPromise(new Error(signal ? `yt-dlp terminated by ${signal}` : `yt-dlp exited with ${code}`)); });
+    child.stdout!.on('data', consume); child.stderr!.on('data', (chunk: Buffer) => { stderrText += chunk.toString(); consume(chunk); }); child.on('error', rejectPromise); child.on('close', (code, signal) => { if (settled) return; if (code === 0) { settled = true; resolvePromise({ filePath: finalPath || outputDir, title }); } else rejectPromise(new Error(readableYtdlpError(stderrText, code, signal))); });
     function rejectPromise(error: Error) { if (!settled) { settled = true; reject(error); } }
     fail = rejectPromise;
   });
