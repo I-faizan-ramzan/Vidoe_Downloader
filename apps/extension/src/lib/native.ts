@@ -14,4 +14,5 @@ export const openDownloadsFolder = () => chrome.runtime.sendMessage({ type: 'ope
 export const getSettings = () => chrome.runtime.sendMessage({ type: 'settings' }).then((value) => unwrap<{ downloadPath: string }>(value));
 export const chooseDownloadFolder = () => chrome.runtime.sendMessage({ type: 'choose-folder' }).then((value) => unwrap<{ ok: true; path: string }>(value));
 export const openItemFolder = (id: string) => chrome.runtime.sendMessage({ type: 'open-item-folder', id }).then((value) => unwrap<{ ok: true; path: string }>(value));
+export const openBrowserItem = (id: string) => chrome.runtime.sendMessage({ type: 'open-browser-item', id }).then((value) => unwrap<{ ok: true }>(value));
 export const clearDownloadHistory = () => chrome.runtime.sendMessage({ type: 'clear-history' }).then((value) => unwrap<{ ok: true }>(value));

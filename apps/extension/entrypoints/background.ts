@@ -3,6 +3,7 @@ import type { DownloadRecord, MediaCandidate, OutputFormat, ProbeResult } from '
 const HOST = 'com.uvd.native_host';
 type QueueItem = { record: DownloadRecord; formatId?: string };
 const queued: QueueItem[] = []; const active = new Map<string, { port: chrome.runtime.Port; item: QueueItem }>(); let concurrency = 2;
+const browserJobs = new Map<number, DownloadRecord>(); let browserHistory: DownloadRecord[] = [];
 
 function emit(message: unknown) { chrome.runtime.sendMessage(message).catch(() => undefined); }
 function postNative(port: chrome.runtime.Port, request: unknown, isActive = () => true) {
@@ -15,11 +16,30 @@ function nativeRequest(request: unknown, onProgress?: (record: DownloadRecord) =
   return new Promise((resolve, reject) => { const port = chrome.runtime.connectNative(HOST); let done = false; const finish = (fn: () => void) => { if (done) return; done = true; port.disconnect(); fn(); }; port.onMessage.addListener((value: { type?: string; record?: DownloadRecord; error?: string }) => { if (value.type === 'progress' && value.record) { onProgress?.(value.record); return; } if (value.type === 'error') finish(() => reject(new Error(value.error || 'Native host error'))); else finish(() => resolve(value)); }); port.onDisconnect.addListener(() => { if (!done) finish(() => reject(new Error(chrome.runtime.lastError?.message || 'Native host disconnected'))); }); postNative(port, request, () => !done); });
 }
 async function persistQueue() { await chrome.storage.local.set({ queuedDownloads: queued }); }
+async function persistBrowserHistory() { await chrome.storage.local.set({ browserHistory }); }
+function browserRoutable(url: string, format: OutputFormat, quality: string, formatId?: string) { return !formatId && quality === 'best' && format !== 'audio' && /\.(mp4|webm|mkv)(?:$|[?#])/i.test(url); }
+async function startBrowserDownload(record: DownloadRecord) {
+  record.status = 'downloading'; record.transport = 'browser';
+  try {
+    const downloadId = await chrome.downloads.download({ url: record.url, saveAs: false });
+    record.browserDownloadId = downloadId; browserJobs.set(downloadId, record); await persistBrowserHistory(); emit({ type: 'download-progress', record });
+  } catch (error) { record.status = 'error'; record.error = error instanceof Error ? error.message : String(error); await persistBrowserHistory(); emit({ type: 'download-error', record }); }
+}
+async function syncBrowserJob(downloadId: number, delta: chrome.downloads.DownloadDelta) {
+  const record = browserJobs.get(downloadId) || browserHistory.find((item) => item.browserDownloadId === downloadId); if (!record) return;
+  const downloadDelta = delta as chrome.downloads.DownloadDelta & { bytesReceived?: { current?: number }; totalBytes?: { current?: number } };
+  if (downloadDelta.bytesReceived?.current !== undefined || downloadDelta.totalBytes?.current !== undefined) { const received = downloadDelta.bytesReceived?.current || 0; const total = downloadDelta.totalBytes?.current || 0; record.progress = total > 0 ? Math.min(99, received / total * 100) : record.progress; }
+  if (delta.filename?.current) record.filePath = delta.filename.current;
+  if (delta.state?.current === 'complete') { record.status = 'complete'; record.progress = 100; record.title = record.filePath?.split('/').pop()?.replace(/\.[^.]+$/, '') || 'Browser download'; emit({ type: 'download-complete', record }); }
+  if (delta.state?.current === 'interrupted') { record.status = 'error'; record.error = delta.error?.current || 'Chrome download interrupted'; emit({ type: 'download-error', record }); }
+  await persistBrowserHistory();
+}
 async function runNext() { while (active.size < concurrency && queued.length) { const item = queued.shift()!; void persistQueue(); const port = chrome.runtime.connectNative(HOST); active.set(item.record.id, { port, item }); port.onMessage.addListener((value: { type?: string; record?: DownloadRecord; error?: string }) => { if (value.type === 'progress' && value.record) { item.record = value.record; emit({ type: 'download-progress', record: value.record }); } else if (value.type === 'result' && value.record) { item.record = value.record; emit({ type: 'download-complete', record: value.record }); active.delete(item.record.id); port.disconnect(); void runNext(); } else if (value.type === 'error') { item.record.status = 'error'; item.record.error = value.error; emit({ type: 'download-error', record: item.record }); active.delete(item.record.id); port.disconnect(); void runNext(); } }); port.onDisconnect.addListener(() => { if (active.has(item.record.id)) { item.record.status = 'error'; item.record.error = chrome.runtime.lastError?.message || 'Native host disconnected'; emit({ type: 'download-error', record: item.record }); active.delete(item.record.id); void runNext(); } }); postNative(port, { type: 'download', id: item.record.id, options: { url: item.record.url, format: item.record.format, quality: item.record.quality, formatId: item.formatId } }, () => active.has(item.record.id)); } }
 async function setConcurrency() { const value = await chrome.storage.local.get({ concurrency: 2 }); concurrency = Math.max(1, Math.min(4, Number(value.concurrency) || 2)); }
 
 export default defineBackground(() => {
-  void setConcurrency(); chrome.storage.local.get({ queuedDownloads: [] }).then((value) => { for (const item of value.queuedDownloads as QueueItem[]) queued.push(item); void runNext(); });
+  void setConcurrency(); chrome.storage.local.get({ queuedDownloads: [], browserHistory: [] }).then((value) => { for (const item of value.queuedDownloads as QueueItem[]) queued.push(item); browserHistory = value.browserHistory as DownloadRecord[]; for (const record of browserHistory) if (record.browserDownloadId !== undefined && record.status !== 'complete' && record.status !== 'error') browserJobs.set(record.browserDownloadId, record); void runNext(); });
+  chrome.downloads.onChanged.addListener((delta) => { void syncBrowserJob(delta.id, delta); });
   chrome.runtime.onInstalled.addListener(() => { chrome.contextMenus.create({ id: 'download-video', title: 'Download video with Universal Downloader', contexts: ['video'] }); });
   chrome.contextMenus.onClicked.addListener((info, tab) => { if (info.menuItemId === 'download-video' && info.srcUrl) void enqueue(info.srcUrl, 'mp4', 'best'); else if (info.menuItemId === 'download-video' && tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'scan-media' }); });
   chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => { if (changeInfo.status === 'complete') void chrome.action.setBadgeText({ text: '' }); });
@@ -28,19 +48,21 @@ export default defineBackground(() => {
     if (message.type === 'detected') { chrome.storage.local.get({ detectedCandidates: [] }).then(sendResponse); return true; }
     if (message.type === 'set-concurrency' && message.concurrency) { concurrency = Math.max(1, Math.min(4, Number(message.concurrency) || 2)); void chrome.storage.local.set({ concurrency }); void runNext(); sendResponse({ concurrency }); return; }
     if (message.type === 'probe' && message.url) { nativeRequest({ type: 'probe', url: message.url }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
-    if (message.type === 'history') { nativeRequest({ type: 'history' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
+    if (message.type === 'history') { nativeRequest({ type: 'history' }).then((value) => sendResponse([...browserHistory, ...(value as DownloadRecord[])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'settings') { nativeRequest({ type: 'settings' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'choose-folder') { nativeRequest({ type: 'choose-folder' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'open-folder') { nativeRequest({ type: 'open-folder' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
-    if (message.type === 'open-item-folder' && message.id) { nativeRequest({ type: 'open-item-folder', id: message.id }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
-    if (message.type === 'clear-history') { nativeRequest({ type: 'clear-history' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
+    if (message.type === 'open-item-folder' && message.id) { const browserItem = browserHistory.find((item) => item.id === message.id); if (browserItem?.browserDownloadId !== undefined) { chrome.downloads.show(browserItem.browserDownloadId); sendResponse({ ok: true }); return true; } nativeRequest({ type: 'open-item-folder', id: message.id }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
+    if (message.type === 'open-browser-item' && message.id) { const browserItem = browserHistory.find((item) => item.id === message.id); if (browserItem?.browserDownloadId !== undefined) { chrome.downloads.show(browserItem.browserDownloadId); sendResponse({ ok: true }); } else sendResponse({ type: 'error', error: 'Browser download not found' }); return true; }
+    if (message.type === 'clear-history') { browserHistory = []; void persistBrowserHistory(); nativeRequest({ type: 'clear-history' }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
+    if (['cancel', 'pause', 'resume'].includes(message.type || '') && message.id) { const browserItem = browserHistory.find((item) => item.id === message.id); if (browserItem?.browserDownloadId !== undefined) { const callback = () => { const error = chrome.runtime.lastError; sendResponse(error ? { type: 'error', error: error.message } : { ok: true }); }; if (message.type === 'cancel') chrome.downloads.cancel(browserItem.browserDownloadId, callback); else if (message.type === 'pause') chrome.downloads.pause(browserItem.browserDownloadId, callback); else chrome.downloads.resume(browserItem.browserDownloadId, callback); return true; } nativeRequest({ type: message.type, id: message.id }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     if (message.type === 'enqueue' && message.url && message.format && message.quality) { enqueue(message.url, message.format, message.quality, message.formatId).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
-    if (['cancel', 'pause', 'resume'].includes(message.type || '') && message.id) { nativeRequest({ type: message.type, id: message.id }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
     return undefined;
   });
 });
 
 async function enqueue(url: string, format: OutputFormat, quality: string, formatId?: string): Promise<DownloadRecord> {
-  const record: DownloadRecord = { id: crypto.randomUUID(), url, title: 'Queued download', format, quality, status: 'queued', progress: 0, speed: '', eta: '', createdAt: new Date().toISOString() };
+  const record: DownloadRecord = { id: crypto.randomUUID(), url, title: browserRoutable(url, format, quality, formatId) ? 'Browser-routed media' : 'Queued download', format, quality, status: 'queued', progress: 0, speed: '', eta: '', transport: browserRoutable(url, format, quality, formatId) ? 'browser' : 'native', createdAt: new Date().toISOString() };
+  if (browserRoutable(url, format, quality, formatId)) { browserHistory.unshift(record); await persistBrowserHistory(); emit({ type: 'download-queued', record }); void startBrowserDownload(record); return record; }
   queued.push({ record, formatId }); await persistQueue(); emit({ type: 'download-queued', record }); void runNext(); return record;
 }
