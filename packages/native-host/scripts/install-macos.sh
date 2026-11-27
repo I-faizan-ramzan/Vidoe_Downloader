@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
-EXTENSION_ID="${UVD_EXTENSION_ID:-*}"
-mkdir -p "$HOST_DIR"
+EXTENSION_ID="${UVD_EXTENSION_ID:-}"
+if [[ ! "$EXTENSION_ID" =~ ^[a-z]{32}$ ]]; then echo "UVD_EXTENSION_ID must be the 32-character ID shown by chrome://extensions." >&2; exit 2; fi
+find_bin() { local value="$1"; shift; if [[ -x "$value" ]]; then echo "$value"; return; fi; for candidate in "$@"; do [[ -x "$candidate" ]] && { echo "$candidate"; return; }; done; command -v "$(basename "$value")" 2>/dev/null || true; }
+NODE_BIN="$(find_bin "${NODE_BIN:-node}" /opt/homebrew/bin/node /usr/local/bin/node)"
+YTDLP_BIN="$(find_bin "${YTDLP_PATH:-yt-dlp}" /opt/homebrew/bin/yt-dlp /usr/local/bin/yt-dlp)"
+FFMPEG_BIN="$(find_bin "${FFMPEG_PATH:-ffmpeg}" /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg)"
+[[ -n "$NODE_BIN" ]] || { echo "Node.js not found. Install it with: brew install node" >&2; exit 1; }
+[[ -n "$YTDLP_BIN" ]] || { echo "yt-dlp not found. Install it with: brew install yt-dlp" >&2; exit 1; }
+[[ -n "$FFMPEG_BIN" ]] || { echo "FFmpeg not found. Install it with: brew install ffmpeg" >&2; exit 1; }
 bun --cwd "$ROOT" build
-if ! command -v yt-dlp >/dev/null 2>&1; then echo "Missing yt-dlp. Install with: brew install yt-dlp" >&2; exit 1; fi
-if ! command -v ffmpeg >/dev/null 2>&1; then echo "Missing ffmpeg. Install with: brew install ffmpeg" >&2; exit 1; fi
-cat > "$HOST_DIR/com.uvd.native_host.json" <<EOF
-{
-  "name": "com.uvd.native_host",
-  "description": "Universal Video Downloader local native host",
-  "path": "$ROOT/dist/index.js",
-  "type": "stdio",
-  "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]
-}
-EOF
-chmod +x "$ROOT/dist/index.js"
-echo "Native host installed at $HOST_DIR/com.uvd.native_host.json"
-if [ "$EXTENSION_ID" = "*" ]; then echo "Set UVD_EXTENSION_ID to your unpacked extension ID and rerun this script."; fi
+LAUNCHER="$ROOT/bin/uvd-native-host"
+mkdir -p "$ROOT/bin" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+printf '%s\n' '#!/bin/sh' 'set -eu' "exec env YTDLP_PATH=\"$YTDLP_BIN\" FFMPEG_PATH=\"$FFMPEG_BIN\" \"$NODE_BIN\" \"$ROOT/dist/index.js\"" > "$LAUNCHER"
+chmod 755 "$LAUNCHER"
+MANIFEST="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.uvd.native_host.json"
+printf '%s\n' "{\"name\":\"com.uvd.native_host\",\"description\":\"Universal Video Downloader local native host\",\"path\":\"$LAUNCHER\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://$EXTENSION_ID/\"]}" > "$MANIFEST"
+UVD_EXTENSION_ID="$EXTENSION_ID" YTDLP_PATH="$YTDLP_BIN" FFMPEG_PATH="$FFMPEG_BIN" "$LAUNCHER" </dev/null >/dev/null 2>/dev/null || true
+echo "Installed native host: $MANIFEST"
+echo "Runtime: $NODE_BIN | yt-dlp: $YTDLP_BIN | FFmpeg: $FFMPEG_BIN"

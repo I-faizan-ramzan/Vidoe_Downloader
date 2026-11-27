@@ -1,0 +1,5 @@
+.candidate-list { display: grid; gap: 5px; margin: -4px 0 14px; }
+.candidate { display: grid; gap: 3px; text-align: left; border: 1px solid #e1e9e2; border-radius: 7px; padding: 7px 9px; background: #f8fbf8; color: #42604a; cursor: pointer; }
+.candidate:hover { border-color: #3d9858; }
+.candidate span { font-size: 10px; font-weight: 700; }
+.candidate small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #859289; font-size: 9px; }

@@ -21,20 +21,36 @@ Load the generated `.wxt/chrome-mv3-dev` folder as an unpacked extension in `chr
 
 ## Native host installation
 
-Build the extension once, copy its ID from `chrome://extensions`, then install the host:
+Build the extension once, load `.output/chrome-mv3` from `chrome://extensions`, copy its 32-character ID, then install the host:
 
 ```sh
-UVD_EXTENSION_ID=your_extension_id bun run host:install
+brew install node yt-dlp ffmpeg
+UVD_EXTENSION_ID=your_32_character_extension_id bun run host:install
 ```
 
-The host writes to `~/Downloads` and stores history in `~/Library/Application Support/Universal Video Downloader/history.db`. Remove it with `bun run host:uninstall`.
+The installer refuses missing/invalid IDs, resolves Apple Silicon (`/opt/homebrew`) and Intel (`/usr/local`) Homebrew paths, builds an executable launcher with absolute paths, and writes the Chrome manifest to `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`. Remove it with `bun run host:uninstall`.
+
+The host writes final files to `~/Downloads` and stores history in `~/Library/Application Support/Universal Video Downloader/history.db`. SQLite uses WAL mode, a busy timeout, nullable-safe updates, and marks interrupted downloads as errors when the host restarts.
 
 ## Supported behavior
 
-The extension scans page `<video>` elements, accepts manually entered URLs, and delegates direct URLs, HLS, DASH, and supported websites to `yt-dlp`. Available formats and qualities are discovered at probe time; audio/video streams are merged with FFmpeg. History is local SQLite data.
+The content script scans page `<video>` elements and reports candidates to the background worker. The popup auto-populates the current HTTP(S) page URL, shows detected candidate counts, and the extension badge shows the count. The background worker owns native connections, a persistent queue, configurable concurrency (1–4), progress events, cancellation, pause/resume signals, and context-menu video downloads, so queued work continues after the popup closes.
 
-Cancellation is wired into the protocol surface for future process handles. Pause/resume is intentionally reported as unsupported when the source cannot guarantee it. DRM, encrypted streams, paywalls, login bypass, and protected access controls are not bypassed. Site-specific extraction may change as third-party websites change and should be verified per site.
+The host accepts direct media URLs, HLS, DASH, and supported websites through `yt-dlp`. Explicit format IDs are kept separate from resolution selectors. Available formats and qualities are discovered at probe time; audio/video streams are merged with FFmpeg, while audio-only output uses explicit MP3 extraction. The final post-processed path and title are persisted in SQLite.
+
+Cancellation terminates the active yt-dlp process; pause/resume uses process signals and yt-dlp's `--continue` support when the source supports resuming. DRM, encrypted streams, paywalls, login bypass, and protected access controls are not bypassed. Site-specific extraction may change as third-party websites change and should be verified per site.
 
 ## Security notes
 
-The host accepts only HTTP(S) URLs, runs a no-playlist extraction/download policy, uses restricted filenames, and is explicitly allow-listed to the Chrome extension ID in the native host manifest. Keep the generated manifest private and use a fixed extension ID for production distribution.
+The host validates every native request at runtime, accepts only HTTP(S) URLs, validates IDs and selectors, passes arguments as an array (never a shell command), runs a no-playlist policy, restricts output to `~/Downloads`, uses restricted filenames, and is explicitly allow-listed to the Chrome extension ID in the native host manifest. Keep the generated manifest private and use a fixed extension ID for production distribution.
+
+## Verification
+
+```sh
+bun run verify
+bun run host:build
+node -e "const m=require('./apps/extension/.output/chrome-mv3/manifest.json'); console.log(m.permissions)"
+bash -n packages/native-host/scripts/install-macos.sh
+```
+
+The automated suite covers native-message framing, runtime validation, format selection, and extension media detection. Live downloads against TikTok, Instagram, Facebook, YouTube, X, Reddit, Vimeo, HLS, and DASH require locally installed `yt-dlp` plus network access and authorized source URLs; those external site paths cannot be fully verified in an offline repository build.

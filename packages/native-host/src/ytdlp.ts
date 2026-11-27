@@ -1,8 +1,51 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { DownloadOptions } from './shared.js';
+import { FORMATS, QUALITY_VALUES, isHttpUrl } from './shared.js';
+
 const binary = process.env.YTDLP_PATH || 'yt-dlp';
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
-function run(args: string[]): Promise<string> { return new Promise((resolve, reject) => { const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = ''; child.stdout.on('data', (d) => out += d); child.stderr.on('data', (d) => err += d); child.on('error', reject); child.on('close', (code) => code === 0 ? resolve(out) : reject(new Error(err.trim() || `yt-dlp exited with ${code}`))); }); }
-export async function probe(url: string) { if (!/^https?:\/\//i.test(url)) throw new Error('Only HTTP(S) URLs are accepted'); const raw = await run(['--no-playlist', '--dump-single-json', '--no-warnings', url]); const data = JSON.parse(raw) as { title?: string; thumbnail?: string; duration?: number; formats?: Array<{ format_id: string; format_note?: string; ext: string; acodec?: string; vcodec?: string; filesize?: number }> }; return { title: data.title || 'Untitled video', thumbnail: data.thumbnail, duration: data.duration, formats: (data.formats || []).filter((f) => f.vcodec !== 'none' || f.acodec !== 'none').slice(-50).map((f) => ({ formatId: f.format_id, label: f.format_note || f.format_id, ext: f.ext, hasAudio: f.acodec !== 'none', hasVideo: f.vcodec !== 'none', size: f.filesize })) }; }
-export function download(id: string, options: DownloadOptions, onProgress: (value: { progress: number; speed: string; eta: string }) => void): Promise<{ filePath: string; title: string }> { return new Promise((resolve, reject) => { const outDir = options.outputDir || `${process.env.HOME}/Downloads`; const selector = options.format === 'audio' ? 'bestaudio/best' : options.quality === 'best' ? 'bestvideo*+bestaudio/best' : `bestvideo[height<=${options.quality}]+bestaudio/best[height<=${options.quality}]`; const ext = options.format === 'audio' ? 'mp3' : options.format; const args = ['--no-playlist', '--newline', '--no-warnings', '--restrict-filenames', '--ffmpeg-location', existsSync(ffmpeg) ? ffmpeg : '', '-f', selector, '--merge-output-format', ext === 'mp3' ? 'mp3' : ext, '-o', `${outDir}/%(title)s [${id}].%(ext)s`, options.url]; const child = spawn(binary, args.filter(Boolean), { stdio: ['ignore', 'pipe', 'pipe'] }); let title = 'Downloaded video'; let stderr = ''; child.stdout.on('data', (chunk) => { for (const line of String(chunk).split('\n')) { const match = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%.*?at\s+([^ ]+).*?ETA\s+([^ ]+)/); if (match) onProgress({ progress: Number(match[1]), speed: match[2], eta: match[3] }); const dest = line.match(/Destination:\s+(.+)$/); if (dest) title = dest[1]; } }); child.stderr.on('data', (d) => stderr += d); child.on('error', reject); child.on('close', (code) => code === 0 ? resolve({ filePath: `${outDir}`, title }) : reject(new Error(stderr.trim() || `yt-dlp exited with ${code}`))); }); }
+const downloadsDir = join(homedir(), 'Downloads');
+const idPart = /^[a-zA-Z0-9_-]{8,80}$/;
+const formatIdPart = /^[a-zA-Z0-9._+-]{1,120}$/;
+export type Progress = { progress: number; speed: string; eta: string; phase: 'downloading' | 'processing' };
+export type DownloadTask = { promise: Promise<{ filePath: string; title: string }>; cancel: () => void; pause: () => void; resume: () => void };
+
+function assertOptions(id: string, options: DownloadOptions) {
+  if (!idPart.test(id)) throw new Error('Invalid download ID');
+  if (!isHttpUrl(options.url)) throw new Error('Only HTTP(S) URLs are accepted');
+  if (!FORMATS.includes(options.format)) throw new Error('Unsupported output format');
+  if (!QUALITY_VALUES.includes(options.quality as never)) throw new Error('Unsupported quality selector');
+  if (options.formatId && !formatIdPart.test(options.formatId)) throw new Error('Invalid yt-dlp format ID');
+  if (options.outputDir && resolve(options.outputDir) !== resolve(downloadsDir)) throw new Error('Output path must be the macOS Downloads folder');
+}
+function run(args: string[]): Promise<string> { return new Promise((resolveRun, reject) => { const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = ''; child.stdout.on('data', (d) => out += d); child.stderr.on('data', (d) => err += d); child.on('error', reject); child.on('close', (code) => code === 0 ? resolveRun(out) : reject(new Error(err.trim() || `yt-dlp exited with ${code}`))); }); }
+export async function probe(url: string) {
+  if (!isHttpUrl(url)) throw new Error('Only HTTP(S) URLs are accepted');
+  const raw = await run(['--no-playlist', '--dump-single-json', '--no-warnings', url]);
+  const data = JSON.parse(raw) as { title?: string; thumbnail?: string; duration?: number; formats?: Array<{ format_id: string; format_note?: string; resolution?: string; ext: string; acodec?: string; vcodec?: string; filesize?: number }> };
+  return { title: data.title || 'Untitled video', thumbnail: data.thumbnail, duration: data.duration, formats: (data.formats || []).filter((f) => f.vcodec !== 'none' || f.acodec !== 'none').slice(-80).map((f) => ({ formatId: f.format_id, label: f.resolution || f.format_note || f.format_id, ext: f.ext, hasAudio: f.acodec !== 'none', hasVideo: f.vcodec !== 'none', size: f.filesize })) };
+}
+function parseProgress(buffer: string, onProgress: (value: Progress) => void) {
+  const match = buffer.match(/(\d+(?:\.\d+)?)%.*?(?:at\s+([^\s]+))?.*?(?:ETA\s+([^\s]+))?/i);
+  if (match) onProgress({ progress: Math.min(100, Number(match[1])), speed: match[2] || '', eta: match[3] || '', phase: /merg|post-process|convert|extract/i.test(buffer) ? 'processing' : 'downloading' });
+}
+export function download(id: string, options: DownloadOptions, onProgress: (value: Progress) => void): DownloadTask {
+  assertOptions(id, options);
+  let child: ChildProcess | undefined; let settled = false; let buffer = ''; let title = 'Downloaded video'; let finalPath = ''; let fail: (error: Error) => void = () => undefined;
+  const promise = new Promise<{ filePath: string; title: string }>((resolvePromise, reject) => {
+    const selector = options.formatId ? options.formatId : options.format === 'audio' ? 'bestaudio/best' : options.quality === 'best' ? 'bestvideo*+bestaudio/best' : `bestvideo[height<=${options.quality}]+bestaudio/best`;
+    const args = ['--no-playlist', '--newline', '--progress', '--progress-delta', '1', '--continue', '--restrict-filenames', '--paths', `home=${downloadsDir}`, '--output', '%(title)s [%(id)s].%(ext)s', '--print', 'after_move:filepath', '--print', 'title', '-f', selector];
+    if (existsSync(ffmpeg)) args.push('--ffmpeg-location', ffmpeg);
+    if (options.format === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0'); else args.push('--merge-output-format', options.format);
+    args.push(options.url);
+    child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const consume = (chunk: Buffer) => { buffer += chunk.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop() || ''; for (const line of lines) { if (/^\[download\]/i.test(line)) parseProgress(line, onProgress); const pathLine = line.match(/^\/.*\.(?:mp4|webm|mkv|mp3|m4a|opus)$/i); if (pathLine) finalPath = pathLine[0].trim(); if (line.trim() && !/^\[/.test(line) && !line.includes('%') && !finalPath) title = line.trim(); } };
+    child.stdout!.on('data', consume); child.stderr!.on('data', consume); child.on('error', rejectPromise); child.on('close', (code, signal) => { if (settled) return; if (code === 0) { settled = true; resolvePromise({ filePath: finalPath || downloadsDir, title }); } else rejectPromise(new Error(signal ? `yt-dlp terminated by ${signal}` : `yt-dlp exited with ${code}`)); });
+    function rejectPromise(error: Error) { if (!settled) { settled = true; reject(error); } }
+    fail = rejectPromise;
+  });
+  return { promise, cancel: () => { if (child && !child.killed) { child.kill('SIGTERM'); fail(new Error('Download cancelled')); } }, pause: () => { child?.kill('SIGSTOP'); }, resume: () => { child?.kill('SIGCONT'); } };
+}

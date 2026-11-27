@@ -6,7 +6,7 @@ export default defineConfig({
     name: 'Universal Video Downloader',
     description: 'Authorized media downloads with a local, private native host.',
     version: '1.0.0',
-    permissions: ['activeTab', 'downloads', 'storage'],
+    permissions: ['activeTab', 'tabs', 'downloads', 'storage', 'nativeMessaging', 'contextMenus'],
     host_permissions: ['<all_urls>'],
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'" },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+D' }, description: 'Open downloader' } }
