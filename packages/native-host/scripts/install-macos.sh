@@ -13,7 +13,7 @@ FFMPEG_BIN="$(find_bin "${FFMPEG_PATH:-ffmpeg}" /opt/homebrew/bin/ffmpeg /usr/lo
 bun --cwd "$ROOT" build
 LAUNCHER="$ROOT/bin/uvd-native-host"
 mkdir -p "$ROOT/bin" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
-printf '%s\n' '#!/bin/sh' 'set -e' 'HOME_DIR="${HOME:-/tmp}"' 'LOG_DIR="$HOME_DIR/Library/Logs/Universal Video Downloader"' 'mkdir -p "$LOG_DIR"' "exec env YTDLP_PATH=\"$YTDLP_BIN\" FFMPEG_PATH=\"$FFMPEG_BIN\" \"$NODE_BIN\" \"$ROOT/dist/index.js\" 2>>\"\$LOG_DIR/native-host.stderr.log\"" > "$LAUNCHER"
+clang "$ROOT/bin/launcher.c" -o "$LAUNCHER"
 chmod 755 "$LAUNCHER"
 MANIFEST="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.uvd.native_host.json"
 printf '%s\n' "{\"name\":\"com.uvd.native_host\",\"description\":\"Universal Video Downloader local native host\",\"path\":\"$LAUNCHER\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://$EXTENSION_ID/\"]}" > "$MANIFEST"
