@@ -1,6 +1,7 @@
 import type { DownloadRecord, MediaCandidate, OutputFormat, ProbeResult } from './types';
 function unwrap<T>(value: unknown): T { if (value && typeof value === 'object' && 'type' in value && (value as { type?: string }).type === 'error') throw new Error(String((value as { error?: string }).error || 'Native host error')); return value as T; }
 export const isDirectMediaUrl = (url: string) => /\.(mp4|webm|mkv|m3u8|mpd)(?:$|\?)/i.test(url);
+export const isBrowserCaptureUrl = (url: string) => /^blob:/i.test(url);
 export function candidateFromVideo(video: HTMLVideoElement): MediaCandidate { return { url: video.currentSrc || video.src, title: document.title, source: location.hostname, duration: Number.isFinite(video.duration) ? video.duration : undefined }; }
 export const probe = (url: string) => chrome.runtime.sendMessage({ type: 'probe', url }).then((value) => unwrap<ProbeResult>(value));
 export const getHistory = () => chrome.runtime.sendMessage({ type: 'history' }).then((value) => unwrap<DownloadRecord[]>(value)).then((value) => Array.isArray(value) ? value : []);

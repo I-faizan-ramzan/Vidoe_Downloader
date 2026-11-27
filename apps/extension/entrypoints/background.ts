@@ -18,12 +18,22 @@ function nativeRequest(request: unknown, onProgress?: (record: DownloadRecord) =
 async function persistQueue() { await chrome.storage.local.set({ queuedDownloads: queued }); }
 async function persistBrowserHistory() { await chrome.storage.local.set({ browserHistory }); }
 function browserRoutable(url: string, format: OutputFormat, quality: string, formatId?: string) { return !formatId && quality === 'best' && format !== 'audio' && /\.(mp4|webm|mkv)(?:$|[?#])/i.test(url); }
+function browserCapture(url: string) { return /^blob:/i.test(url); }
 async function startBrowserDownload(record: DownloadRecord) {
   record.status = 'downloading'; record.transport = 'browser';
   try {
     const downloadId = await chrome.downloads.download({ url: record.url, saveAs: false });
     record.browserDownloadId = downloadId; browserJobs.set(downloadId, record); await persistBrowserHistory(); emit({ type: 'download-progress', record });
   } catch (error) { record.status = 'error'; record.error = error instanceof Error ? error.message : String(error); await persistBrowserHistory(); emit({ type: 'download-error', record }); }
+}
+async function startBrowserCapture(record: DownloadRecord) {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs.find((item) => item.id !== undefined && /^https?:/i.test(item.url || ''));
+  if (!tab?.id) throw new Error('Open the video page in the active tab before starting browser capture.');
+  record.status = 'downloading'; record.transport = 'browser';
+  await persistBrowserHistory(); emit({ type: 'download-progress', record });
+  const response = await chrome.tabs.sendMessage(tab.id, { type: 'capture-media', url: record.url, id: record.id, filename: `Universal Downloader [${record.id}].webm` });
+  if (!response?.ok) throw new Error(response?.error || 'Browser capture could not start.');
 }
 async function syncBrowserJob(downloadId: number, delta: chrome.downloads.DownloadDelta) {
   const record = browserJobs.get(downloadId) || browserHistory.find((item) => item.browserDownloadId === downloadId); if (!record) return;
@@ -40,11 +50,15 @@ async function setConcurrency() { const value = await chrome.storage.local.get({
 export default defineBackground(() => {
   void setConcurrency(); chrome.storage.local.get({ queuedDownloads: [], browserHistory: [] }).then((value) => { for (const item of value.queuedDownloads as QueueItem[]) queued.push(item); browserHistory = value.browserHistory as DownloadRecord[]; for (const record of browserHistory) if (record.browserDownloadId !== undefined && record.status !== 'complete' && record.status !== 'error') browserJobs.set(record.browserDownloadId, record); void runNext(); });
   chrome.downloads.onChanged.addListener((delta) => { void syncBrowserJob(delta.id, delta); });
+  chrome.downloads.onCreated.addListener((item) => { const match = item.filename?.match(/Universal Downloader \[([0-9a-f-]+)\]\.webm$/i); if (!match) return; const record = browserHistory.find((candidate) => candidate.id === match[1]); if (!record) return; record.browserDownloadId = item.id; browserJobs.set(item.id, record); void persistBrowserHistory(); });
   chrome.runtime.onInstalled.addListener(() => { chrome.contextMenus.create({ id: 'download-video', title: 'Download video with Universal Downloader', contexts: ['video'] }); });
   chrome.contextMenus.onClicked.addListener((info, tab) => { if (info.menuItemId === 'download-video' && info.srcUrl) void enqueue(info.srcUrl, 'mp4', 'best'); else if (info.menuItemId === 'download-video' && tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'scan-media' }); });
   chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => { if (changeInfo.status === 'complete') void chrome.action.setBadgeText({ text: '' }); });
-  chrome.runtime.onMessage.addListener((message: { type?: string; url?: string; format?: OutputFormat; quality?: string; formatId?: string; id?: string; concurrency?: number; candidates?: MediaCandidate[] }, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message: { type?: string; url?: string; format?: OutputFormat; quality?: string; formatId?: string; id?: string; concurrency?: number; candidates?: MediaCandidate[]; progress?: number; error?: string }, _sender, sendResponse) => {
     if (message.type === 'media-detected') { const count = message.candidates?.length || 0; void chrome.storage.local.set({ detectedCandidates: message.candidates || [] }); void chrome.action.setBadgeText({ text: count ? String(Math.min(count, 99)) : '' }); void chrome.action.setBadgeBackgroundColor({ color: '#2f8248' }); return; }
+    if (message.type === 'capture-progress' && message.id) { const record = browserHistory.find((item) => item.id === message.id); if (record) { record.progress = Math.max(record.progress, Math.min(99, Number(message.progress) || 0)); void persistBrowserHistory(); emit({ type: 'download-progress', record }); } return; }
+    if (message.type === 'capture-complete' && message.id) { const record = browserHistory.find((item) => item.id === message.id); if (record && record.status !== 'error') { record.progress = 99; void persistBrowserHistory(); emit({ type: 'download-progress', record }); } return; }
+    if (message.type === 'capture-error' && message.id) { const record = browserHistory.find((item) => item.id === message.id); if (record) { record.status = 'error'; record.error = message.error || 'Browser capture failed'; void persistBrowserHistory(); emit({ type: 'download-error', record }); } return; }
     if (message.type === 'detected') { chrome.storage.local.get({ detectedCandidates: [] }).then(sendResponse); return true; }
     if (message.type === 'set-concurrency' && message.concurrency) { concurrency = Math.max(1, Math.min(4, Number(message.concurrency) || 2)); void chrome.storage.local.set({ concurrency }); void runNext(); sendResponse({ concurrency }); return; }
     if (message.type === 'probe' && message.url) { nativeRequest({ type: 'probe', url: message.url }).then(sendResponse).catch((e) => sendResponse({ type: 'error', error: e.message })); return true; }
@@ -62,7 +76,9 @@ export default defineBackground(() => {
 });
 
 async function enqueue(url: string, format: OutputFormat, quality: string, formatId?: string): Promise<DownloadRecord> {
-  const record: DownloadRecord = { id: crypto.randomUUID(), url, title: browserRoutable(url, format, quality, formatId) ? 'Browser-routed media' : 'Queued download', format, quality, status: 'queued', progress: 0, speed: '', eta: '', transport: browserRoutable(url, format, quality, formatId) ? 'browser' : 'native', createdAt: new Date().toISOString() };
+  const capture = browserCapture(url);
+  const record: DownloadRecord = { id: crypto.randomUUID(), url, title: capture ? 'Browser capture' : browserRoutable(url, format, quality, formatId) ? 'Browser-routed media' : 'Queued download', format: capture ? 'webm' : format, quality, status: 'queued', progress: 0, speed: '', eta: '', transport: capture || browserRoutable(url, format, quality, formatId) ? 'browser' : 'native', createdAt: new Date().toISOString() };
+  if (capture) { browserHistory.unshift(record); await persistBrowserHistory(); emit({ type: 'download-queued', record }); void startBrowserCapture(record).catch(async (error) => { record.status = 'error'; record.error = error instanceof Error ? error.message : String(error); await persistBrowserHistory(); emit({ type: 'download-error', record }); }); return record; }
   if (browserRoutable(url, format, quality, formatId)) { browserHistory.unshift(record); await persistBrowserHistory(); emit({ type: 'download-queued', record }); void startBrowserDownload(record); return record; }
   queued.push({ record, formatId }); await persistQueue(); emit({ type: 'download-queued', record }); void runNext(); return record;
 }
