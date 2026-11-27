@@ -1,0 +1,14 @@
+import { defineConfig } from 'wxt';
+
+export default defineConfig({
+  modules: ['@wxt-dev/module-react'],
+  manifest: {
+    name: 'Universal Video Downloader',
+    description: 'Authorized media downloads with a local, private native host.',
+    version: '1.0.0',
+    permissions: ['activeTab', 'downloads', 'storage'],
+    host_permissions: ['<all_urls>'],
+    content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'" },
+    commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+D' }, description: 'Open downloader' } }
+  }
+});

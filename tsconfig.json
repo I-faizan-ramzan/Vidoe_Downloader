@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./apps/extension/tsconfig.json" },
+    { "path": "./packages/native-host/tsconfig.json" }
+  ]
+}

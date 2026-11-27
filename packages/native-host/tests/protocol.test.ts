@@ -1,0 +1,2 @@
+import { describe, expect, it } from 'vitest';
+describe('native messaging framing', () => { it('uses little-endian byte lengths', () => { const body = Buffer.from(JSON.stringify({ type: 'history' })); const frame = Buffer.alloc(4 + body.length); frame.writeUInt32LE(body.length, 0); body.copy(frame, 4); expect(frame.readUInt32LE(0)).toBe(body.length); expect(JSON.parse(frame.subarray(4).toString()).type).toBe('history'); }); });

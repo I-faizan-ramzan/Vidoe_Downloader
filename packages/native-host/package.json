@@ -1,0 +1,15 @@
+{
+  "name": "@uvd/native-host",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src --max-warnings 0",
+    "test": "vitest run",
+    "install:macos": "bash scripts/install-macos.sh",
+    "uninstall:macos": "bash scripts/uninstall-macos.sh"
+  },
+  "dependencies": { "better-sqlite3": "^11.3.0" },
+  "devDependencies": { "@types/better-sqlite3": "^7.6.12", "@types/node": "^22.9.0", "@typescript-eslint/parser": "^8.16.0", "eslint": "^9.15.0", "typescript": "^5.6.3", "vitest": "^2.1.5" }
+}

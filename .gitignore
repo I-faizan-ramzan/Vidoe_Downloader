@@ -1,0 +1,10 @@
+node_modules
+.wxt
+dist
+.output
+coverage
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+packages/native-host/bin
