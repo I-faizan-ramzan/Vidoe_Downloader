@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DownloadOptions } from './shared.js';
@@ -19,7 +19,7 @@ function assertOptions(id: string, options: DownloadOptions) {
   if (!FORMATS.includes(options.format)) throw new Error('Unsupported output format');
   if (!QUALITY_VALUES.includes(options.quality as never)) throw new Error('Unsupported quality selector');
   if (options.formatId && !formatIdPart.test(options.formatId)) throw new Error('Invalid yt-dlp format ID');
-  if (options.outputDir && resolve(options.outputDir) !== resolve(downloadsDir)) throw new Error('Output path must be the macOS Downloads folder');
+  if (options.outputDir && (!existsSync(resolve(options.outputDir)) || !statSync(resolve(options.outputDir)).isDirectory())) throw new Error('Output path must be an existing folder');
 }
 function run(args: string[]): Promise<string> { return new Promise((resolveRun, reject) => { const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = ''; child.stdout.on('data', (d) => out += d); child.stderr.on('data', (d) => err += d); child.on('error', reject); child.on('close', (code) => code === 0 ? resolveRun(out) : reject(new Error(err.trim() || `yt-dlp exited with ${code}`))); }); }
 export async function probe(url: string) {
@@ -37,13 +37,14 @@ export function download(id: string, options: DownloadOptions, onProgress: (valu
   let child: ChildProcess | undefined; let settled = false; let buffer = ''; let title = 'Downloaded video'; let finalPath = ''; let fail: (error: Error) => void = () => undefined;
   const promise = new Promise<{ filePath: string; title: string }>((resolvePromise, reject) => {
     const selector = options.formatId ? options.formatId : options.format === 'audio' ? 'bestaudio/best' : options.quality === 'best' ? 'bestvideo*+bestaudio/best' : `bestvideo[height<=${options.quality}]+bestaudio/best`;
-    const args = ['--no-playlist', '--newline', '--progress', '--progress-delta', '1', '--continue', '--restrict-filenames', '--paths', downloadsDir, '--output', '%(title)s [%(id)s].%(ext)s', '--print', 'after_move:filepath', '--print', 'title', '-f', selector];
+    const outputDir = resolve(options.outputDir || downloadsDir);
+    const args = ['--no-playlist', '--newline', '--progress', '--progress-delta', '1', '--continue', '--restrict-filenames', '--paths', outputDir, '--output', '%(title)s [%(id)s].%(ext)s', '--print', 'after_move:filepath', '--print', 'title', '-f', selector];
     if (existsSync(ffmpeg)) args.push('--ffmpeg-location', ffmpeg);
     if (options.format === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0'); else args.push('--merge-output-format', options.format);
     args.push(options.url);
     child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     const consume = (chunk: Buffer) => { buffer += chunk.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop() || ''; for (const line of lines) { if (/^\[download\]/i.test(line)) parseProgress(line, onProgress); const pathLine = line.match(/^\/.*\.(?:mp4|webm|mkv|mp3|m4a|opus)$/i); if (pathLine) finalPath = pathLine[0].trim(); if (line.trim() && !/^\[/.test(line) && !line.includes('%') && !finalPath) title = line.trim(); } };
-    child.stdout!.on('data', consume); child.stderr!.on('data', consume); child.on('error', rejectPromise); child.on('close', (code, signal) => { if (settled) return; if (code === 0) { settled = true; resolvePromise({ filePath: finalPath || downloadsDir, title }); } else rejectPromise(new Error(signal ? `yt-dlp terminated by ${signal}` : `yt-dlp exited with ${code}`)); });
+    child.stdout!.on('data', consume); child.stderr!.on('data', consume); child.on('error', rejectPromise); child.on('close', (code, signal) => { if (settled) return; if (code === 0) { settled = true; resolvePromise({ filePath: finalPath || outputDir, title }); } else rejectPromise(new Error(signal ? `yt-dlp terminated by ${signal}` : `yt-dlp exited with ${code}`)); });
     function rejectPromise(error: Error) { if (!settled) { settled = true; reject(error); } }
     fail = rejectPromise;
   });

@@ -11,3 +11,7 @@ export const cancelDownload = (id: string) => chrome.runtime.sendMessage({ type:
 export const pauseDownload = (id: string) => chrome.runtime.sendMessage({ type: 'pause', id });
 export const resumeDownload = (id: string) => chrome.runtime.sendMessage({ type: 'resume', id });
 export const openDownloadsFolder = () => chrome.runtime.sendMessage({ type: 'open-folder' }).then((value) => unwrap<{ ok: true; path: string }>(value));
+export const getSettings = () => chrome.runtime.sendMessage({ type: 'settings' }).then((value) => unwrap<{ downloadPath: string }>(value));
+export const chooseDownloadFolder = () => chrome.runtime.sendMessage({ type: 'choose-folder' }).then((value) => unwrap<{ ok: true; path: string }>(value));
+export const openItemFolder = (id: string) => chrome.runtime.sendMessage({ type: 'open-item-folder', id }).then((value) => unwrap<{ ok: true; path: string }>(value));
+export const clearDownloadHistory = () => chrome.runtime.sendMessage({ type: 'clear-history' }).then((value) => unwrap<{ ok: true }>(value));

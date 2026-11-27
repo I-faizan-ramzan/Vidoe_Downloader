@@ -6,5 +6,10 @@
 .destination span { color: #7d8a80; font-size: 10px; }
 .destination strong { color: #2d3930; font-size: 11px; font-weight: 700; }
 .destination .button { padding: 7px 10px; font-size: 10px; white-space: nowrap; }
+.destination-actions, .section-actions { display: flex; align-items: center; gap: 7px; }
+.section-actions { gap: 10px; }
+.clear-history { padding: 5px 8px; font-size: 10px; color: #7d5b5b; }
+.history-folder { padding: 6px; border: 0; background: transparent; color: #438151; }
 [data-theme="dark"] .destination { border-color: #334237; }
 [data-theme="dark"] .destination strong { color: #e5eee6; }
+[data-theme="dark"] .clear-history { color: #e5b5b5; }
