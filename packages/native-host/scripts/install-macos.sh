@@ -13,6 +13,8 @@ FFMPEG_BIN="$(find_bin "${FFMPEG_PATH:-ffmpeg}" /opt/homebrew/bin/ffmpeg /usr/lo
 bun --cwd "$ROOT" build
 LAUNCHER="$ROOT/bin/uvd-native-host"
 mkdir -p "$ROOT/bin" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+[[ -f "$ROOT/bin/launcher.c" ]] || { echo "Native host launcher source is missing: $ROOT/bin/launcher.c" >&2; exit 1; }
+command -v clang >/dev/null 2>&1 || { echo "clang is required. Install Xcode Command Line Tools." >&2; exit 1; }
 clang "$ROOT/bin/launcher.c" -o "$LAUNCHER"
 chmod 755 "$LAUNCHER"
 MANIFEST="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.uvd.native_host.json"

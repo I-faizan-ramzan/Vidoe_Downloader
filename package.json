@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun --cwd apps/extension dev",
     "build": "bun --cwd apps/extension build",
+    "release": "bash scripts/package-release.sh",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "bun run --filter '*' lint",
     "test": "bun run --filter '*' test",

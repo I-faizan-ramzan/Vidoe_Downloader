@@ -4,7 +4,9 @@ dist
 .output
 coverage
 .DS_Store
+release/
 *.db
 *.db-shm
 *.db-wal
-packages/native-host/bin
+packages/native-host/bin/*
+!packages/native-host/bin/launcher.c
