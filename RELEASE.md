@@ -18,20 +18,14 @@
 - Replace the placeholder support email, then run `bun run release` to create
   the Chrome upload zip and native-host archive under `release/`.
 
-## Monetization recommendation
+## Launch pricing
 
-Use a privacy-friendly freemium model:
+The initial release is completely free. Do not add paywalls, download limits,
+ads, affiliate redirects, or licensing checks. Keep the local-first workflow
+available to every user while adoption and reliability are being measured.
 
-1. Keep direct downloads and a small daily limit free.
-2. Sell a Pro license for unlimited queueing, batch downloads, higher
-   concurrency, presets, automatic updates, and priority support.
-3. Prefer a one-time macOS license first; add an optional subscription only
-   for paid cloud features that genuinely have recurring infrastructure cost.
-4. Do not monetize browsing history, inject ads, or use affiliate redirects.
-
-Implement licensing outside the download path: a hosted checkout and a small
-license-verification API can return a signed entitlement, while downloads
-remain local. Add an offline grace period so a temporary outage cannot stop a
-paid user's local workflow. Do not add analytics until it is necessary,
-disclosed, and consented to.
+Revisit monetization only after there is meaningful usage data and user
+feedback. Any future paid feature should be optional, clearly disclosed, and
+should not monetize browsing history or downloaded content. Do not add
+analytics until it is necessary, disclosed, and consented to.
 

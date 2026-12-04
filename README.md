@@ -59,7 +59,7 @@ bash -n packages/native-host/scripts/install-macos.sh
 
 For Chrome Web Store submission, publish [PRIVACY.md](./PRIVACY.md) at a stable
 HTTPS URL and follow the [production release checklist](./RELEASE.md). The
-recommended business model is a privacy-first free tier with a paid Pro
-license; do not sell browsing history or inject advertising.
+initial release is completely free; do not add paywalls, ads, or licensing
+checks. Do not sell browsing history or inject advertising.
 
 The automated suite covers native-message framing, runtime validation, format selection, and extension media detection. Live downloads against TikTok, Instagram, Facebook, YouTube, X, Reddit, Vimeo, HLS, and DASH require locally installed `yt-dlp` plus network access and authorized source URLs; those external site paths cannot be fully verified in an offline repository build.
