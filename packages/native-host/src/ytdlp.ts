@@ -1,13 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { DownloadOptions } from './shared.js';
 import { FORMATS, QUALITY_VALUES, isHttpUrl } from './shared.js';
+import { downloadsDir as platformDownloadsDir } from './platform.js';
 
 const binary = process.env.YTDLP_PATH || 'yt-dlp';
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
-export const downloadsDir = join(homedir(), 'Downloads');
+export const downloadsDir = platformDownloadsDir();
 const idPart = /^[a-zA-Z0-9_-]{8,80}$/;
 const formatIdPart = /^[a-zA-Z0-9._+-]{1,120}$/;
 export type Progress = { progress: number; speed: string; eta: string; phase: 'downloading' | 'processing' };
